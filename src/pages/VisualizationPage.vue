@@ -203,8 +203,20 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeyDown); docu
         </section>
         <section class="point-inspector" :class="{ active: currentPoint }">
           <div class="group-title"><span>04</span><strong>{{ selectedPoint ? '已锁定测点' : hoveredPoint ? '悬停测点' : '测点信息' }}</strong></div>
-          <template v-if="currentPoint"><dl><dt>编号</dt><dd>#{{ currentPoint.index + 1 }}</dd><dt>坐标 X / Y / Z</dt><dd>{{ currentPoint.x }} / {{ currentPoint.y }} / {{ currentPoint.z }}</dd><dt>{{ currentPoint.layer }}</dt><dd>{{ currentPoint.value }} <small>{{ currentPoint.unit }}</small></dd></dl><button v-if="selectedPoint" type="button" class="unlock-button" @click="clearPoint">解除锁定</button></template>
-          <p v-else>将鼠标移到测点上查看信息；点击测点可锁定。</p>
+          <div class="point-inspector-body">
+            <dl :class="{ 'point-inspector-hidden': !currentPoint }">
+              <dt>编号</dt><dd>{{ currentPoint ? '#' + (currentPoint.index + 1) : '—' }}</dd>
+              <dt>坐标 X / Y / Z</dt>
+              <dd v-if="currentPoint" :title="`${currentPoint.x} / ${currentPoint.y} / ${currentPoint.z}`">
+                {{ currentPoint.x }} / {{ currentPoint.y }} / {{ currentPoint.z }}
+              </dd>
+              <dd v-else>—</dd>
+              <dt>{{ currentPoint?.layer ?? '数值' }}</dt>
+              <dd>{{ currentPoint?.value ?? '—' }} <small>{{ currentPoint?.unit }}</small></dd>
+            </dl>
+            <p :class="{ 'point-inspector-hidden': currentPoint }">将鼠标移到测点上查看信息；点击测点可锁定。</p>
+          </div>
+          <button type="button" class="unlock-button" :class="{ 'point-inspector-hidden': !selectedPoint }" :disabled="!selectedPoint" @click="clearPoint">解除锁定</button>
         </section>
         <p class="demo-note">{{ referenceDemo ? '当前案例提供 CFD 参考点云。预测值与绝对误差待接入。' : '当前点云由程序生成，用于交互联调。' }}</p>
       </aside>
@@ -220,5 +232,26 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeyDown); docu
 }
 @media (max-width: 760px) {
   .color-legend-numeric { bottom: 38px; }
+}
+.point-inspector-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.point-inspector-body > * {
+  grid-area: 1 / 1;
+}
+.point-inspector-body dl {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-auto-rows: 1.6em;
+  line-height: 1.6;
+}
+.point-inspector-body dt,
+.point-inspector-body dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.point-inspector-hidden {
+  visibility: hidden;
 }
 </style>
