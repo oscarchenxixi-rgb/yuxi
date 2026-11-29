@@ -164,7 +164,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeyDown); docu
         </div>
       </div>
 
-      <aside class="visualization-controls">
+      <aside class="visualization-controls" aria-label="三维预览控制栏" tabindex="0">
         <section class="control-group">
           <div class="group-title"><span>01</span><strong>结果内容</strong></div>
           <label v-if="referenceDemo" class="control-label">
@@ -253,5 +253,80 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeyDown); docu
 }
 .point-inspector-hidden {
   visibility: hidden;
+}
+.visualization-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: clip;
+  padding-block: clamp(10px, 2dvh, 22px);
+}
+.visualization-heading {
+  flex: none;
+  margin-bottom: clamp(8px, 1.6dvh, 18px);
+}
+.visualization-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(265px, 330px);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+.visualization-viewer:not(:fullscreen) {
+  height: auto;
+  min-height: 0;
+}
+.visualization-controls {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  padding: 8px;
+  gap: 5px;
+}
+.visualization-controls > * {
+  flex-shrink: 0;
+}
+.control-group, .point-inspector {
+  padding: 8px;
+}
+.group-title {
+  margin-bottom: 6px;
+}
+.control-label {
+  margin-bottom: 5px;
+  gap: 4px;
+}
+.spacing-top {
+  margin-top: 5px;
+}
+.control-label select, .rotate-button {
+  height: 30px;
+}
+.rotate-button {
+  margin-top: 6px;
+}
+
+@media (max-width: 760px) {
+  .visualization-heading {
+    flex-direction: row;
+    gap: 8px;
+  }
+  .case-summary {
+    display: none;
+  }
+  .visualization-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 8px;
+  }
+}
+
+@media (max-height: 680px) {
+  .visualization-eyebrow, .visualization-heading p {
+    display: none;
+  }
 }
 </style>
