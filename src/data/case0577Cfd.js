@@ -36,12 +36,29 @@ async function loadMockPointField(caseId, field, dataType) {
 
 export const syntheticCaseId = 'synthetic-pipe-000'
 
+// 线上仓库的 VisualizationPage.vue 依赖这两个导出，必须保留，否则构建报 MISSING_EXPORT。
+export function supportsPointField(datasetId, field) {
+  return Object.hasOwn(sources, field) && (datasetId !== syntheticCaseId || field !== 'volumePressure')
+}
+
 export function isSyntheticDemo(query) {
-  return !query?.case || (query.demo === syntheticCaseId && query.case !== '0577')
+  return !query?.case || (query.demo === syntheticCaseId && !referenceCaseIds.includes(query.case))
 }
 
 export function loadSyntheticField(field) {
+  if (!supportsPointField(syntheticCaseId, field)) return null
   return loadPointField(syntheticCaseId, syntheticCaseId, 'synthetic', field)
+}
+
+// 三个案例统一色标量程：线上页面的 scaleMode=shared 会调用。
+export async function loadReferenceRange(field) {
+  const datasets = await Promise.all(referenceCaseIds.map((caseId) => loadReferenceField(caseId, field)))
+  if (datasets.some((data) => !data)) return null
+  return {
+    min: Math.min(...datasets.map((data) => data.min)),
+    max: Math.max(...datasets.map((data) => data.max)),
+    unit: datasets[0].unit,
+  }
 }
 
 // Mock 与静态两种来源共用同一校验与可视化归一化
