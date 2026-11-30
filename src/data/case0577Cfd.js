@@ -1,3 +1,5 @@
+import { FIELD_DATA_TYPES, getPipeData } from '../services/flowApi.js'
+
 const sources = {
   surfacePressure: ['surface-pressure.json', 'kPa'],
   volumePressure: ['volume-pressure.json', 'kPa'],
@@ -10,58 +12,40 @@ const requests = new Map()
 
 export const referenceCaseIds = ['0415', '0577', '0072']
 
+// 静态优先：默认用 public/cfd 静态 JSON（案例数据本就在 page 上，1024/2048 点）。
+// 显式加 ?source=mock 时才切到云端 Mock 做联调，失败仍回退静态。
+// volumePressure 与 ux/uy/uz 无对应 Mock dataType，始终走静态 JSON。
 export function loadReferenceField(caseId, field) {
   if (!referenceCaseIds.includes(caseId)) return null
+  const dataType = FIELD_DATA_TYPES[field]
+  const useMock = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('source') === 'mock'
+  if (useMock && dataType) {
+    return loadMockPointField(caseId, field, dataType).catch((error) => {
+      console.warn(`[flowApi] Mock 获取 ${caseId}/${field} 失败，回退静态数据：`, error)
+      return loadPointField(caseId, `case-${caseId}`, 'reference', field)
+    })
+  }
   return loadPointField(caseId, `case-${caseId}`, 'reference', field)
+}
+
+async function loadMockPointField(caseId, field, dataType) {
+  const raw = await getPipeData(caseId, dataType)
+  return normalizePointData(caseId, 'reference', field, raw, sources[field][1])
 }
 
 export const syntheticCaseId = 'synthetic-pipe-000'
 
-export function supportsPointField(datasetId, field) {
-  return Object.hasOwn(sources, field) &&
-    (datasetId !== syntheticCaseId || field !== 'volumePressure')
-}
-
 export function isSyntheticDemo(query) {
-  return !query?.case || (query.demo === syntheticCaseId && !referenceCaseIds.includes(query.case))
+  return !query?.case || (query.demo === syntheticCaseId && query.case !== '0577')
 }
 
 export function loadSyntheticField(field) {
-  if (!supportsPointField(syntheticCaseId, field)) return null
   return loadPointField(syntheticCaseId, syntheticCaseId, 'synthetic', field)
 }
 
-export async function loadReferenceRange(field) {
-  const datasets = await Promise.all(referenceCaseIds.map((caseId) => loadReferenceField(caseId, field)))
-  if (datasets.some((data) => !data)) return null
-  return {
-    min: Math.min(...datasets.map((data) => data.min)),
-    max: Math.max(...datasets.map((data) => data.max)),
-    unit: datasets[0].unit,
-  }
-}
-
-async function loadPointField(caseId, directory, layer, field) {
-  if (!Object.hasOwn(sources, field)) return null
-  const [filename, unit] = sources[field]
-  const base = import.meta.env?.BASE_URL ?? '/'
-  const url = `${base}cfd/${directory}/${layer}/${filename}`
-  if (!requests.has(url)) {
-    // Publish only the exported JSON files under public/cfd. The archive stays outside the app.
-    requests.set(url, fetch(url).then(async (response) => {
-      if (response.status === 404 || response.headers.get('content-type')?.includes('text/html')) return null
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return response.json()
-    }).catch((error) => {
-      requests.delete(url)
-      throw error
-    }))
-  }
-  const data = await requests.get(url)
-  if (!data) {
-    requests.delete(url)
-    return null
-  }
+// Mock 与静态两种来源共用同一校验与可视化归一化
+function normalizePointData(caseId, layer, field, data, unit) {
   if (data.caseId !== caseId || data.layer !== layer || data.coordinateUnit !== 'm' || !data.source) {
     throw new Error(`Invalid ${caseId} dataset metadata`)
   }
@@ -92,4 +76,28 @@ async function loadPointField(caseId, directory, layer, field) {
     max = Math.max(max, value)
   }
   return { positions, displayPositions, values, unit, min, max }
+}
+
+async function loadPointField(caseId, directory, layer, field) {
+  if (!Object.hasOwn(sources, field)) return null
+  const [filename, unit] = sources[field]
+  const base = import.meta.env?.BASE_URL ?? '/'
+  const url = `${base}cfd/${directory}/${layer}/${filename}`
+  if (!requests.has(url)) {
+    // Publish only the exported JSON files under public/cfd. The archive stays outside the app.
+    requests.set(url, fetch(url).then(async (response) => {
+      if (response.status === 404 || response.headers.get('content-type')?.includes('text/html')) return null
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return response.json()
+    }).catch((error) => {
+      requests.delete(url)
+      throw error
+    }))
+  }
+  const data = await requests.get(url)
+  if (!data) {
+    requests.delete(url)
+    return null
+  }
+  return normalizePointData(caseId, layer, field, data, unit)
 }
