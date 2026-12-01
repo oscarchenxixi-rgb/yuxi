@@ -27,6 +27,9 @@ const host = ref(null)
 const syntheticDemo = computed(() => props.datasetId === syntheticCaseId)
 const cfdStatus = ref('')
 const cfdNotice = ref('')
+// 数据来源信息：区分「云端 Mock 真实返回」「云端 Mock 占位样例」「回退到本地静态 JSON」。
+// 这是验收清单里「不能把静态回退误认为云端成功」的界面依据。
+const sourceInfo = ref(null)
 let cfdData = null
 let loadVersion = 0
 const webglError = ref(false)
@@ -112,6 +115,7 @@ async function updateDataset() {
   emit('data-range', null)
   cfdStatus.value = ''
   cfdNotice.value = ''
+  sourceInfo.value = null
   for (const object of staticObjects.slice(0, 2)) object.visible = !props.datasetId
 
   if (!props.datasetId) {
@@ -143,8 +147,16 @@ async function updateDataset() {
     emit('data-range', { min: data.min, max: data.max, unit: data.unit })
     cfdNotice.value = `${label} · ${data.values.length.toLocaleString()} 点 · ${data.min.toPrecision(5)} ～ ${data.max.toPrecision(5)} ${data.unit}`
     cfdStatus.value = ''
+    sourceInfo.value = {
+      origin: data.origin ?? 'static',
+      originLabel: data.originLabel ?? '本地静态 JSON',
+      isPlaceholder: Boolean(data.isPlaceholder),
+      fallbackError: data.fallbackError ?? null,
+      pointCount: data.pointCount ?? data.values.length,
+    }
   } catch {
     if (version === loadVersion) cfdStatus.value = `${label}无法读取或格式有误。`
+    sourceInfo.value = null
   }
 }
 
@@ -213,6 +225,44 @@ function fittedDistance(view, minimumDistance) {
   return Math.max(minimumDistance, horizontalDistance, verticalDistance) * framingMargin
 }
 function resetView() { setView('perspective') }
+
+// 截图导出：返回 PNG dataURL。调用前会重绘一帧，保证 buffer 里是最新画面。
+function captureScreenshot() {
+  if (!renderer || !scene || !camera) return null
+  renderer.render(scene, camera)
+  return renderer.domElement.toDataURL('image/png')
+}
+
+// 数据导出：把当前点云的坐标和物理场数值导出为 JSON。
+// 只导出正在显示的这一个物理场，字段名与 public/cfd 的 JSON 保持一致。
+function exportData() {
+  if (!cfdData) return null
+  const positions = Array.from(cfdData.positions)
+  const pointCount = cfdData.values.length
+  const points = []
+  for (let i = 0; i < pointCount; i++) {
+    points.push({
+      x: positions[i * 3],
+      y: positions[i * 3 + 1],
+      z: positions[i * 3 + 2],
+      value: cfdData.values[i],
+    })
+  }
+  return {
+    format: 'flowviz-point-cloud/v1',
+    datasetId: props.datasetId || syntheticCaseId,
+    layer: props.layer,
+    field: props.dataField || props.field,
+    unit: cfdData.unit,
+    coordinateUnit: 'm',
+    origin: cfdData.origin ?? 'static',
+    originLabel: cfdData.originLabel ?? '本地静态 JSON',
+    pointCount,
+    min: cfdData.min,
+    max: cfdData.max,
+    points,
+  }
+}
 function updateHoverMarker(index) {
   if (!hoverMarker || !points || index < 0 || index >= points.geometry.attributes.position.count) {
     hideHoverMarker()
@@ -237,7 +287,7 @@ function restoreSelectedMarker() {
   if (props.selectedIndex >= 0) updateHoverMarker(props.selectedIndex)
   else hideHoverMarker()
 }
-defineExpose({ resetView })
+defineExpose({ resetView, captureScreenshot, exportData })
 
 function pick(event, select = false) {
   if (!renderer || !points || !raycaster) return
@@ -318,7 +368,8 @@ onMounted(() => {
   scene.background = new THREE.Color('#0b111b')
   camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100)
   camera.position.set(5.5, 4.1, 7.2)
-  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }) }
+  // preserveDrawingBuffer 让 canvas.toDataURL() 在动画帧之外也能取到画面，用于截图导出。
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true }) }
   catch {
     webglErrorMessage.value = '当前浏览器无法加载三维预览'
     webglError.value = true
@@ -434,6 +485,15 @@ onBeforeUnmount(() => {
   <div v-else ref="host" class="scene-host">
     <p v-if="cfdStatus" class="cfd-status" role="status">{{ cfdStatus }}</p>
     <p v-else-if="cfdNotice" class="cfd-notice">{{ cfdNotice }}</p>
+    <div v-if="sourceInfo" class="source-badge" :class="sourceInfo.origin">
+      <span class="source-label">{{ sourceInfo.originLabel }}</span>
+      <span v-if="sourceInfo.origin === 'mock' && sourceInfo.isPlaceholder" class="source-warn">
+        占位样例 · 仅 {{ sourceInfo.pointCount }} 点，非真实 CFD 点云
+      </span>
+      <span v-else-if="sourceInfo.origin === 'static' && sourceInfo.fallbackError" class="source-warn">
+        云端失败已回退本地静态数据（{{ sourceInfo.fallbackError }}）
+      </span>
+    </div>
   </div>
 </template>
 
@@ -452,4 +512,25 @@ onBeforeUnmount(() => {
 }
 .cfd-status { top: 50%; left: 50%; width: max-content; max-width: 85%; transform: translate(-50%, -50%); }
 .cfd-notice { top: 3rem; left: 0.75rem; right: 0.75rem; width: fit-content; }
+.source-badge {
+  position: absolute;
+  z-index: 2;
+  top: 0.75rem;
+  right: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: calc(100% - 1.5rem);
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #2b3a48;
+  border-radius: 6px;
+  background: #101923e8;
+  font-size: 0.7rem;
+  color: #9aa8b5;
+}
+.source-badge.mock { border-color: #3c755f; color: #a7dcca; }
+.source-badge.static { border-color: #3d4a56; }
+.source-label { font-weight: 700; white-space: nowrap; }
+.source-warn { color: #f0b36b; }
+.source-badge.static .source-warn { color: #f0b36b; }
 </style>
