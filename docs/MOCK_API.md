@@ -4,7 +4,7 @@
 
 - **Base URL**：`https://m1.apifoxmock.com/m1/9057171-8870590-default`
 - **超时**：GET / POST 均为 15 秒（`flowApi.js` 的 `requestJson`）
-- **联调方式**：三维预览页加 `?source=mock`，例如 `/visualization?case=0415&field=surfacePressure&source=mock`
+- **联调方式**：三维预览页加 `?source=mock`。本地预览用 history 路由：`/visualization?case=0415&field=surfacePressure&source=mock`；GitHub Pages 用哈希路由，参数要写在 `#` 后面：`/#/visualization?case=0415&field=surfacePressure&source=mock`（写错位置不会生效，页面会照常走静态数据）。
 
 ---
 

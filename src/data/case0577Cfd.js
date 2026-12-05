@@ -16,14 +16,24 @@ export const referenceCaseIds = ['0415', '0577', '0072']
 // 避免把「3 个点的一条直线」当成云端联调通过的证据。
 export const MOCK_PLACEHOLDER_POINT_LIMIT = 100
 
+// GitHub Pages 用哈希路由（/#/visualization?source=mock），查询参数在 hash 里；
+// 本地预览和 Nginx 部署用 history 路由，查询参数在 search 里。两处都要认。
+function hasMockSourceParam() {
+  if (typeof window === 'undefined') return false
+  if (new URLSearchParams(window.location.search).get('source') === 'mock') return true
+  const hash = window.location.hash || ''
+  const queryIndex = hash.indexOf('?')
+  if (queryIndex === -1) return false
+  return new URLSearchParams(hash.slice(queryIndex + 1)).get('source') === 'mock'
+}
+
 // 静态优先：默认用 public/cfd 静态 JSON（案例数据本就在 page 上，1024/2048 点）。
 // 显式加 ?source=mock 时才切到云端 Mock 做联调，失败仍回退静态，但回退原因会随数据一起返回。
 // volumePressure 与 ux/uy/uz 无对应 Mock dataType，始终走静态 JSON。
 export function loadReferenceField(caseId, field) {
   if (!referenceCaseIds.includes(caseId)) return null
   const dataType = FIELD_DATA_TYPES[field]
-  const useMock = typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('source') === 'mock'
+  const useMock = hasMockSourceParam()
   if (useMock && dataType) {
     return loadMockPointField(caseId, field, dataType).catch((error) => {
       console.warn(`[flowApi] Mock 获取 ${caseId}/${field} 失败，回退静态数据：`, error)
@@ -37,8 +47,7 @@ export function loadReferenceField(caseId, field) {
 }
 
 export function isMockSourceEnabled() {
-  return typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('source') === 'mock'
+  return hasMockSourceParam()
 }
 
 function describeError(error) {

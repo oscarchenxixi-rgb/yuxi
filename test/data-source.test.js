@@ -16,8 +16,9 @@ function readStatic(url) {
 }
 
 // 模拟浏览器环境，让 case0577Cfd.js 的 ?source=mock 分支生效。
-function installBrowser(search) {
-  globalThis.window = { location: { search } }
+// GitHub Pages 用哈希路由，查询参数在 hash 里；本地用 history 路由，参数在 search 里。
+function installBrowser(search, hash = '') {
+  globalThis.window = { location: { search, hash } }
 }
 function uninstallBrowser() {
   delete globalThis.window
@@ -97,8 +98,40 @@ test('mock failure falls back to static data but records the failure', async () 
   }
 })
 
-test('fields without a Mock dataType always come from static JSON', async () => {
-  installBrowser('?source=mock')
+test('mock source is detected in the hash route used by GitHub Pages', async () => {
+  // Pages 是 /#/visualization?source=mock，参数不在 search 里，早期实现只看 search，
+  // 结果线上页面永远走静态数据，联调看起来"通过"其实没打云端。
+  installBrowser('', '#/visualization?case=0415&field=surfacePressure&source=mock')
+  const originalFetch = globalThis.fetch
+  let mockCalled = false
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/pipe/data')) {
+      mockCalled = true
+      return new Response(
+        JSON.stringify({
+          caseId: '0415', layer: 'reference', coordinateUnit: 'm', source: 'Mock模拟流场数据',
+          positions: [0, 0, 0, 0.5, 0, 0, 1, 0, 0],
+          fields: { surfacePressure: { unit: 'kPa', values: [101.3, 100.2, 99.1] } },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    return new Response(await readStatic(url))
+  }
+  try {
+    const { loadReferenceField, isMockSourceEnabled } = await import('../src/data/case0577Cfd.js')
+    assert.equal(isMockSourceEnabled(), true, '哈希路由下的 source=mock 必须被识别')
+    const data = await loadReferenceField('0415', 'surfacePressure')
+    assert.ok(mockCalled, '应当请求云端 Mock')
+    assert.equal(data.origin, 'mock')
+    assert.equal(data.originLabel, '云端 Mock')
+  } finally {
+    globalThis.fetch = originalFetch
+    uninstallBrowser()
+  }
+})
+
+test('fields without a Mock dataType always come from static JSON', async () => {  installBrowser('?source=mock')
   const originalFetch = globalThis.fetch
   let staticFetchUsed = false
   globalThis.fetch = async (url) => {
