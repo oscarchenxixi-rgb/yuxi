@@ -19,17 +19,39 @@ const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const outDir = join(tmpdir(), 'flowviz-browser-check')
 await mkdir(outDir, { recursive: true })
 
-// GitHub Pages 用哈希路由（/#/visualization?...），本地 preview 用 history 路由（/visualization?...）。
-// 用同样的地址拼两种路由都能打开页面，但哈希路由下查询参数只在 hash 里，
-// 所以这里统一按 Pages 的写法拼，再让页面自己判断部署形态。
-const hashRoute = baseUrl.includes('github.io')
+// 路由形态要跟部署一致，否则测不到真实行为：
+//   - GitHub Pages 用哈希路由（/#/visualization?...），查询参数在 hash 里
+//   - 本地 preview 默认 history 路由（/visualization?...）
+// 哈希模式下换 ?source=mock 是同页路由切换，不重新取数就会继续显示上一份静态数据；
+// history 模式是整页刷新，天然会重新取数。两种都要验。
+//
+// 本地要跑哈希模式时用：VITE_ROUTER_MODE=hash npm run build && npm run preview
+const browser = await chromium.launch({ executablePath: edge, headless: true })
+
+// 用真实浏览器探测：带 # 的地址在 history 模式下打不开案例页，
+// 在 hash 模式下能打开。直接从产物里找标识符不可靠。
+async function detectHashRoute(base) {
+  const probe = await browser.newPage()
+  try {
+    await probe.goto(`${base}/#/cases`, { waitUntil: 'networkidle' })
+    await probe.waitForSelector('h1', { timeout: 15_000 })
+    const heading = await probe.$eval('h1', (el) => el.textContent.trim())
+    return heading.includes('案例库')
+  } catch {
+    return false
+  } finally {
+    await probe.close()
+  }
+}
+
+const hashRoute = await detectHashRoute(baseUrl)
+console.log(`目标 ${baseUrl} 路由形态：${hashRoute ? 'hash' : 'history'}`)
 function pageUrl(path, query = '') {
   return hashRoute
     ? `${baseUrl}/#${path}${query ? `?${query}` : ''}`
     : `${baseUrl}${path}${query ? `?${query}` : ''}`
 }
 
-const browser = await chromium.launch({ executablePath: edge, headless: true })
 const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } })
 const page = await context.newPage()
 
@@ -61,6 +83,25 @@ await page.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure&sourc
 badge = await sourceBadge()
 check('source=mock 时来源标记为云端 Mock', badge.text.includes('云端 Mock'), badge.text)
 check('云端占位样例被明确标注', badge.text.includes('占位样例'), badge.text)
+
+// --- 2b. 哈希路由下切换来源必须重新取数 ---
+// 同页路由切换不会整页刷新。若不重新请求，页面会继续显示上一份静态数据，
+// 把「根本没请求云端」显示成「本地静态 JSON」，验收就会假通过。
+// history 路由下换地址是整页刷新，这里用模拟地址跳转来验证重新取数。
+const switchContext = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+const switchPage = await switchContext.newPage()
+await switchPage.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure'), { waitUntil: 'networkidle' })
+await switchPage.waitForSelector('.source-badge', { timeout: 20_000 })
+const beforeSwitch = await switchPage.$eval('.source-badge', (el) => el.textContent.replace(/\s+/g, ' ').trim())
+await switchPage.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure&source=mock'), { waitUntil: 'networkidle' })
+await switchPage.waitForFunction(
+  () => document.querySelector('.source-badge')?.textContent.includes('云端 Mock'),
+  null,
+  { timeout: 20_000 }
+).catch(() => {})
+const afterSwitch = await switchPage.$eval('.source-badge', (el) => el.textContent.replace(/\s+/g, ' ').trim())
+check('切换来源后重新取数并更新来源标记', afterSwitch.includes('云端 Mock'), `切换前 ${beforeSwitch} → 切换后 ${afterSwitch}`)
+await switchContext.close()
 
 // --- 3. 截图导出 ---
 const png = await page.evaluate(async () => {

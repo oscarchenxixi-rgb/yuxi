@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createDemoFieldData } from '../data/demoFieldData.js'
 import { isSyntheticDemo, loadReferenceField, loadSyntheticField, referenceCaseIds, syntheticCaseId } from '../data/case0577Cfd.js'
+import { useRoute } from 'vue-router'
 
 const props = defineProps({
   field: { type: String, default: 'speed' },
@@ -23,6 +24,7 @@ const props = defineProps({
   compactView: Boolean,
 })
 const emit = defineEmits(['point-hover', 'point-select', 'point-clear', 'camera-change', 'interaction-start', 'data-range'])
+const route = useRoute()
 const host = ref(null)
 const syntheticDemo = computed(() => props.datasetId === syntheticCaseId)
 const cfdStatus = ref('')
@@ -439,6 +441,16 @@ watch(() => [props.datasetId, props.dataField, props.layer], ([active], [wasActi
     emit('point-clear')
     updateDataset()
   }
+})
+// 数据来源（?source=mock）不在 props 里，但换来源必须重新取数。
+// 哈希路由下换查询参数不会整页刷新，若不重新请求，页面会继续显示上一份
+// 静态数据，把「根本没请求云端」显示成「本地静态 JSON」，验收就会假通过。
+// 用 route.query 而不是 hasMockSourceParam()：后者读的是 window.location，
+// 在哈希路由里不会随路由变化而更新。
+watch(() => route.query.source, () => {
+  if (!props.datasetId) return
+  emit('point-clear')
+  updateDataset()
 })
 watch(() => [props.field, props.palette, props.layer, props.sharedRange], colorPoints)
 watch(() => props.pointSize, (value) => {
