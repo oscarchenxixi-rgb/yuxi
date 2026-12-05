@@ -126,6 +126,70 @@ test('business error payloads are raised as MockRequestError', () => {
   )
 })
 
+test('transient network failures are retried', async () => {
+  // 云端 Mock 偶发 ERR_CONNECTION_CLOSED，属于瞬时故障，重试应当恢复。
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls += 1
+    if (calls < 3) throw new TypeError('Failed to fetch')
+    return new Response(
+      JSON.stringify({
+        caseId: '0415', layer: 'reference', coordinateUnit: 'm', source: 'mock',
+        positions: [0, 0, 0, 1, 0, 0],
+        fields: { surfacePressure: { unit: 'kPa', values: [1, 2] } },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  }
+  try {
+    const data = await getPipeData('0415', 'surface-pressure')
+    assert.equal(calls, 3, '应当重试到第 3 次才成功')
+    assert.equal(data.caseId, '0415')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('persistent network failures surface as a network error', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls += 1
+    throw new TypeError('Failed to fetch')
+  }
+  try {
+    await assert.rejects(
+      () => getPipeData('0415', 'surface-pressure'),
+      (error) => error instanceof MockRequestError && error.kind === 'network'
+    )
+    assert.equal(calls, 3, '重试次数应有上限')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('business errors are not retried', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls += 1
+    return new Response(
+      JSON.stringify({ msg: '参数错误，请检查caseId,data Type' }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  }
+  try {
+    await assert.rejects(
+      () => getPipeData('0415', 'surface-pressure'),
+      (error) => error instanceof MockRequestError && error.kind === 'business'
+    )
+    assert.equal(calls, 1, '业务错误要立即抛出，不重试')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 test('successful payloads are not mistaken for errors', async () => {
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => new Response(
