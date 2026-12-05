@@ -21,6 +21,16 @@ npm run dev
 
 执行 `npm test` 可检查三个案例的九个 CFD 参考文件。
 
+交付前的真实页面验收脚本是 `scripts/browser-check.mjs`，用系统 Edge 跑，检查数据来源徽标、截图与数据导出、云端不可用时的回退提示：
+
+```bash
+npm i --no-save playwright-core   # 只用于本地验收，不写进 package.json
+npm run build && npm run preview
+node scripts/browser-check.mjs http://localhost:4173
+```
+
+脚本会自动探测目标站点的路由形态。GitHub Pages 用哈希路由，本地要复现同样行为时用 `VITE_ROUTER_MODE=hash npm run build && npm run preview`。
+
 ---
 
 ## 页面清单

@@ -5,6 +5,8 @@
 - **Base URL**：`https://m1.apifoxmock.com/m1/9057171-8870590-default`
 - **超时**：GET / POST 单次请求均为 15 秒（`flowApi.js` 的 `requestJsonOnce`）；瞬时网络故障最多重试 3 次
 - **联调方式**：三维预览页加 `?source=mock`。本地预览用 history 路由：`/visualization?case=0415&field=surfacePressure&source=mock`；GitHub Pages 用哈希路由，参数要写在 `#` 后面：`/#/visualization?case=0415&field=surfacePressure&source=mock`（写错位置不会生效，页面会照常走静态数据）。
+- **切换来源会重新取数**：哈希路由下改 `?source=mock` 是同页路由切换，页面会重新请求云端并刷新来源徽标。改之前（2026-12-05 之前）这里有 bug，切换后仍显示上一份静态数据，会让「没请求云端」看起来像「本地静态」，验收假通过，已修复。
+- **验收方式**：`node scripts/browser-check.mjs [baseUrl]`。脚本会用真实浏览器探测站点的路由形态再拼地址，并检查「切换来源后重新取数并更新来源标记」。本地要测哈希模式：`VITE_ROUTER_MODE=hash npm run build && npm run preview`。
 
 ---
 
