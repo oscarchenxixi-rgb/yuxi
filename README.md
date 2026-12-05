@@ -102,7 +102,7 @@ location /flowviz/ {
 
 1. 数据组给出正式案例 JSON 后，将 `caseInfo.parameterSchema` 中的演示占位参数替换为真实 JSON 中 `presets` 和 `fields` 的字段结构；不要自行造数据。改动字段前应先与团队确认接口契约。
 2. Mock 组的云端接口已接入（见 `docs/MOCK_API.md`）。仿真提交走 `src/services/flowApi.js` 的 `submitTask()`，页面适配层是 `src/services/demoCaseService.js` 的 `submitSimulationPreview()`。任务状态页与结果页仍交给其他组员维护。
-3. 三维预览默认显示合成样例。从案例详情进入预览可查看 Case 0415、0577 和 0072 的 CFD 参考点云。各案例的近壁面压力、体积压力和速度 JSON 位于 `public/cfd/case-<ID>/reference/`。加 `?source=mock` 可切换到云端 Mock 联调。
+3. 三维预览默认显示合成样例。从案例详情进入预览可查看 Case 0415、0577 和 0072 的 CFD 参考点云。各案例的近壁面压力、体积压力和速度 JSON 位于 `public/cfd/case-<ID>/reference/`。加 `?source=mock` 可切换到云端 Mock 联调；GitHub Pages 是哈希路由，参数要写在 `#` 后面（`/#/visualization?case=0415&source=mock`），否则仍走静态数据。
 4. 数据组提供论文授权预览图后，将 `CaseCard.vue` 和 `CaseDetailPage.vue` 的装饰性占位区域替换成真实案例图；
 5. 当前主导航中的“历史记录（待接入）”为不可点击提示，等历史组完成 `/history` 再改为实际路由。
 6. 三维预览页支持「截图 PNG」与「数据 JSON」导出，数据来源（云端 Mock / 本地静态 JSON）会显示在画布右上角。

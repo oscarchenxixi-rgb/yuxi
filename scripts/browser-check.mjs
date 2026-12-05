@@ -19,6 +19,16 @@ const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const outDir = join(tmpdir(), 'flowviz-browser-check')
 await mkdir(outDir, { recursive: true })
 
+// GitHub Pages 用哈希路由（/#/visualization?...），本地 preview 用 history 路由（/visualization?...）。
+// 用同样的地址拼两种路由都能打开页面，但哈希路由下查询参数只在 hash 里，
+// 所以这里统一按 Pages 的写法拼，再让页面自己判断部署形态。
+const hashRoute = baseUrl.includes('github.io')
+function pageUrl(path, query = '') {
+  return hashRoute
+    ? `${baseUrl}/#${path}${query ? `?${query}` : ''}`
+    : `${baseUrl}${path}${query ? `?${query}` : ''}`
+}
+
 const browser = await chromium.launch({ executablePath: edge, headless: true })
 const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } })
 const page = await context.newPage()
@@ -38,7 +48,7 @@ async function sourceBadge() {
 }
 
 // --- 1. 默认走本地静态 JSON ---
-await page.goto(`${baseUrl}/visualization?case=0415&field=surfacePressure`, { waitUntil: 'networkidle' })
+await page.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure'), { waitUntil: 'networkidle' })
 let badge = await sourceBadge()
 check('默认来源标记为本地静态 JSON', badge.text.includes('本地静态 JSON'), badge.text)
 check('静态来源无回退警告', !badge.text.includes('回退'), badge.text)
@@ -47,7 +57,7 @@ const staticNotice = await page.$eval('.cfd-notice', (el) => el.textContent.repl
 check('静态点云点数为真实量级', /1,024 点/.test(staticNotice), staticNotice)
 
 // --- 2. ?source=mock 命中云端，占位样例要被标注 ---
-await page.goto(`${baseUrl}/visualization?case=0415&field=surfacePressure&source=mock`, { waitUntil: 'networkidle' })
+await page.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure&source=mock'), { waitUntil: 'networkidle' })
 badge = await sourceBadge()
 check('source=mock 时来源标记为云端 Mock', badge.text.includes('云端 Mock'), badge.text)
 check('云端占位样例被明确标注', badge.text.includes('占位样例'), badge.text)
@@ -82,14 +92,14 @@ check('导出含坐标与数值', Array.isArray(exported.points) && exported.poi
 check('导出标注数据来源', Boolean(exported.originLabel), exported.originLabel)
 
 // --- 5. 仿真页提交失败时明确提示 ---
-await page.goto(`${baseUrl}/simulation?case=0415`, { waitUntil: 'networkidle' })
+await page.goto(pageUrl('/simulation', 'case=0415'), { waitUntil: 'networkidle' })
 await page.getByRole('button', { name: /验证并模拟提交/ }).click()
 await page.waitForSelector('.modal-card', { timeout: 20_000 }).catch(() => {})
 const modalText = await page.$eval('body', (el) => el.textContent.replace(/\s+/g, ' '))
 check('提交结果弹窗出现', modalText.includes('任务编号') || modalText.includes('云端提交失败'), modalText.slice(0, 120))
 
 await page.screenshot({ path: join(outDir, 'simulation-result.png'), fullPage: false })
-await page.goto(`${baseUrl}/visualization?case=0415&field=surfacePressure&source=mock`, { waitUntil: 'networkidle' })
+await page.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure&source=mock'), { waitUntil: 'networkidle' })
 await page.screenshot({ path: join(outDir, 'mock-placeholder.png'), fullPage: false })
 
 await browser.close()
