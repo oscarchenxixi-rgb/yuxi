@@ -3,7 +3,7 @@
 前端通过 `src/services/flowApi.js` 直接调用 Apifox 云端 Mock，浏览器直连，不需要后端代理。
 
 - **Base URL**：`https://m1.apifoxmock.com/m1/9057171-8870590-default`
-- **超时**：GET / POST 均为 15 秒（`flowApi.js` 的 `requestJson`）
+- **超时**：GET / POST 单次请求均为 15 秒（`flowApi.js` 的 `requestJsonOnce`）；瞬时网络故障最多重试 3 次
 - **联调方式**：三维预览页加 `?source=mock`。本地预览用 history 路由：`/visualization?case=0415&field=surfacePressure&source=mock`；GitHub Pages 用哈希路由，参数要写在 `#` 后面：`/#/visualization?case=0415&field=surfacePressure&source=mock`（写错位置不会生效，页面会照常走静态数据）。
 
 ---
@@ -167,3 +167,11 @@ FLOWVIZ_MOCK_BASE_URL=https://m1.apifoxmock.com/m1/9057171-8870590-default \
 | `http` | 响应状态非 2xx（含 404） | 同上 |
 | `business` | HTTP 200 但响应体只有 `msg`（Apifox 业务错误） | 同上 |
 | `shape` | 响应不是合法 JSON，或缺少 `taskId` / 数据结构校验不通过 | 同上 |
+
+## 网络抖动与重试
+
+云端 Mock 偶发 `ERR_CONNECTION_CLOSED` / `ECONNRESET`，属于瞬时故障而不是接口问题。`flowApi.js` 的 `requestJson` 对 `network` 类错误最多重试 3 次（间隔 600ms、1200ms）；`timeout`、`http`、`business`、`shape` 不重试，直接抛出。
+
+如果三次都失败，页面会显示「云端失败已回退本地静态数据（network: ...）」——这是预期行为，不是 bug。
+
+验收时若看到回退提示，先重跑一次确认是抖动还是接口真的不通。

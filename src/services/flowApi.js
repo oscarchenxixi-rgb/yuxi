@@ -10,9 +10,14 @@ export const FIELD_DATA_TYPES = {
   speed: 'volume-speed',
 }
 
-// Apifox Mock 用 HTTP 200 + { msg } 承载业务错误（例如参数错误），
+// Apifox 用 HTTP 200 + { msg } 承载业务错误（例如参数错误），
 // 这里显式识别，避免把错误体当成正常数据往下传。
 const BUSINESS_ERROR_PATTERN = /参数错误|错误|失败|不存在|无效|error|invalid/i
+
+// 云端 Mock 偶发连接被中断（ERR_CONNECTION_CLOSED / ECONNRESET），
+// 这是瞬时故障不是接口问题，重试一次即可恢复；超时和业务错误不重试。
+const RETRY_DELAY_MS = 600
+const MAX_ATTEMPTS = 3
 
 export class MockRequestError extends Error {
   constructor(message, { kind = 'network', status = 0, payload = null } = {}) {
@@ -25,7 +30,16 @@ export class MockRequestError extends Error {
   }
 }
 
-async function requestJson(url, options = {}, timeoutMs = 15000) {
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+// 只对「连都没连上」的瞬时故障重试：HTTP 状态码、响应格式、业务错误都立即抛出。
+function isRetryable(error) {
+  return error instanceof MockRequestError && error.kind === 'network'
+}
+
+async function requestJsonOnce(url, options = {}, timeoutMs = 15000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   let response
@@ -57,6 +71,20 @@ async function requestJson(url, options = {}, timeoutMs = 15000) {
     }
   }
   return payload
+}
+
+async function requestJson(url, options = {}, timeoutMs = 15000) {
+  let lastError
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await requestJsonOnce(url, options, timeoutMs)
+    } catch (error) {
+      lastError = error
+      if (!isRetryable(error) || attempt === MAX_ATTEMPTS) throw error
+      await delay(RETRY_DELAY_MS * attempt)
+    }
+  }
+  throw lastError
 }
 
 // GET /pipe/data?caseId=...&dataType=...

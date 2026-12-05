@@ -91,7 +91,20 @@ check('导出含坐标与数值', Array.isArray(exported.points) && exported.poi
   `${exported.points?.length} 点`)
 check('导出标注数据来源', Boolean(exported.originLabel), exported.originLabel)
 
-// --- 5. 仿真页提交失败时明确提示 ---
+// --- 5. 云端不可用时必须明确提示回退，不能假装成功 ---
+// 断网或 Mock 报错时，页面应显示「已回退本地静态数据」和失败原因。
+const offlineContext = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+await offlineContext.route('**://m1.apifoxmock.com/**', (route) => route.abort('connectionfailed'))
+const offlinePage = await offlineContext.newPage()
+await offlinePage.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure&source=mock'), { waitUntil: 'networkidle' })
+await offlinePage.waitForSelector('.source-badge', { timeout: 20_000 })
+const fallbackBadge = await offlinePage.$eval('.source-badge', (el) => el.textContent.replace(/\s+/g, ' ').trim())
+check('云端不可用时明确提示已回退', fallbackBadge.includes('回退'), fallbackBadge)
+check('回退提示包含失败原因', /network|timeout|http|business|shape/.test(fallbackBadge), fallbackBadge)
+await offlinePage.screenshot({ path: join(outDir, 'mock-fallback.png'), fullPage: false })
+await offlineContext.close()
+
+// --- 6. 仿真页提交失败时明确提示 ---
 await page.goto(pageUrl('/simulation', 'case=0415'), { waitUntil: 'networkidle' })
 await page.getByRole('button', { name: /验证并模拟提交/ }).click()
 await page.waitForSelector('.modal-card', { timeout: 20_000 }).catch(() => {})
