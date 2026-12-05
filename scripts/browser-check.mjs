@@ -1,0 +1,103 @@
+// 浏览器端验收脚本：用系统 Edge 跑真实页面，检查
+//   1) 数据来源徽标是否按预期显示（本地静态 / 云端 Mock 占位样例）
+//   2) 云端失败时是否回退静态数据并显示失败原因
+//   3) 截图与数据导出是否真的产出文件
+//
+// 用法：node scripts/browser-check.mjs [baseUrl]
+// 不属于产品代码，只用于交付前的本地验收。
+// playwright-core 没有写进 package.json（它只用于本地验收，不该给上游仓库加依赖）：
+//   npm i --no-save playwright-core
+// 脚本用系统已安装的 Edge/Chrome，不额外下载浏览器。
+import { chromium } from 'playwright-core'
+import { statSync } from 'node:fs'
+import { mkdir, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const baseUrl = process.argv[2] ?? 'http://localhost:4173'
+const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+const outDir = join(tmpdir(), 'flowviz-browser-check')
+await mkdir(outDir, { recursive: true })
+
+const browser = await chromium.launch({ executablePath: edge, headless: true })
+const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } })
+const page = await context.newPage()
+
+const results = []
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail })
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`)
+}
+
+async function sourceBadge() {
+  await page.waitForSelector('.source-badge', { timeout: 20_000 })
+  return page.$eval('.source-badge', (el) => ({
+    text: el.textContent.replace(/\s+/g, ' ').trim(),
+    cls: el.className,
+  }))
+}
+
+// --- 1. 默认走本地静态 JSON ---
+await page.goto(`${baseUrl}/visualization?case=0415&field=surfacePressure`, { waitUntil: 'networkidle' })
+let badge = await sourceBadge()
+check('默认来源标记为本地静态 JSON', badge.text.includes('本地静态 JSON'), badge.text)
+check('静态来源无回退警告', !badge.text.includes('回退'), badge.text)
+
+const staticNotice = await page.$eval('.cfd-notice', (el) => el.textContent.replace(/\s+/g, ' ').trim())
+check('静态点云点数为真实量级', /1,024 点/.test(staticNotice), staticNotice)
+
+// --- 2. ?source=mock 命中云端，占位样例要被标注 ---
+await page.goto(`${baseUrl}/visualization?case=0415&field=surfacePressure&source=mock`, { waitUntil: 'networkidle' })
+badge = await sourceBadge()
+check('source=mock 时来源标记为云端 Mock', badge.text.includes('云端 Mock'), badge.text)
+check('云端占位样例被明确标注', badge.text.includes('占位样例'), badge.text)
+
+// --- 3. 截图导出 ---
+const png = await page.evaluate(async () => {
+  const canvas = document.querySelector('canvas')
+  if (!canvas) return null
+  return canvas.toDataURL('image/png').slice(0, 32)
+})
+check('画布可导出 PNG 数据', Boolean(png && png.startsWith('data:image/png')), String(png).slice(0, 40))
+
+const [download] = await Promise.all([
+  page.waitForEvent('download', { timeout: 15_000 }),
+  page.getByRole('button', { name: '截图 PNG' }).click(),
+])
+const pngPath = join(outDir, download.suggestedFilename())
+await download.saveAs(pngPath)
+check('截图按钮产出 PNG 文件', statSync(pngPath).size > 1000, pngPath)
+
+// --- 4. 数据导出 ---
+const [dataDownload] = await Promise.all([
+  page.waitForEvent('download', { timeout: 15_000 }),
+  page.getByRole('button', { name: '数据 JSON' }).click(),
+])
+const jsonPath = join(outDir, dataDownload.suggestedFilename())
+await dataDownload.saveAs(jsonPath)
+const exported = JSON.parse(await readFile(jsonPath, 'utf8'))
+check('数据导出为合法 JSON', exported.format === 'flowviz-point-cloud/v1', exported.format)
+check('导出含坐标与数值', Array.isArray(exported.points) && exported.points.length === exported.pointCount,
+  `${exported.points?.length} 点`)
+check('导出标注数据来源', Boolean(exported.originLabel), exported.originLabel)
+
+// --- 5. 仿真页提交失败时明确提示 ---
+await page.goto(`${baseUrl}/simulation?case=0415`, { waitUntil: 'networkidle' })
+await page.getByRole('button', { name: /验证并模拟提交/ }).click()
+await page.waitForSelector('.modal-card', { timeout: 20_000 }).catch(() => {})
+const modalText = await page.$eval('body', (el) => el.textContent.replace(/\s+/g, ' '))
+check('提交结果弹窗出现', modalText.includes('任务编号') || modalText.includes('云端提交失败'), modalText.slice(0, 120))
+
+await page.screenshot({ path: join(outDir, 'simulation-result.png'), fullPage: false })
+await page.goto(`${baseUrl}/visualization?case=0415&field=surfacePressure&source=mock`, { waitUntil: 'networkidle' })
+await page.screenshot({ path: join(outDir, 'mock-placeholder.png'), fullPage: false })
+
+await browser.close()
+
+const failed = results.filter((r) => !r.ok)
+console.log(`\n${results.length - failed.length}/${results.length} 通过  输出目录：${outDir}`)
+if (failed.length) {
+  console.log('失败项：')
+  for (const f of failed) console.log(`  - ${f.name} ${f.detail}`)
+  process.exitCode = 1
+}

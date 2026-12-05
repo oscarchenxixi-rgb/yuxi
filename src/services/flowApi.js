@@ -10,19 +10,53 @@ export const FIELD_DATA_TYPES = {
   speed: 'volume-speed',
 }
 
+// Apifox Mock 用 HTTP 200 + { msg } 承载业务错误（例如参数错误），
+// 这里显式识别，避免把错误体当成正常数据往下传。
+const BUSINESS_ERROR_PATTERN = /参数错误|错误|失败|不存在|无效|error|invalid/i
+
+export class MockRequestError extends Error {
+  constructor(message, { kind = 'network', status = 0, payload = null } = {}) {
+    super(message)
+    this.name = 'MockRequestError'
+    // kind: 'network' | 'timeout' | 'http' | 'business' | 'shape'
+    this.kind = kind
+    this.status = status
+    this.payload = payload
+  }
+}
+
 async function requestJson(url, options = {}, timeoutMs = 15000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let response
   try {
-    const response = await fetch(url, { ...options, signal: controller.signal })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    return await response.json()
+    response = await fetch(url, { ...options, signal: controller.signal })
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('请求超时')
-    throw error
+    if (error.name === 'AbortError') {
+      throw new MockRequestError(`请求超时（${timeoutMs / 1000}s）`, { kind: 'timeout' })
+    }
+    throw new MockRequestError(`网络请求失败：${error.message}`, { kind: 'network' })
   } finally {
     clearTimeout(timer)
   }
+  if (!response.ok) {
+    throw new MockRequestError(`HTTP ${response.status}`, { kind: 'http', status: response.status })
+  }
+  let payload
+  try {
+    payload = await response.json()
+  } catch {
+    throw new MockRequestError('响应不是合法 JSON', { kind: 'shape', status: response.status })
+  }
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const message = typeof payload.msg === 'string' ? payload.msg : ''
+    // 正常数据响应必须带 positions/fields；只带 msg 的是业务错误占位。
+    const looksLikeError = message && BUSINESS_ERROR_PATTERN.test(message) && !payload.positions
+    if (looksLikeError) {
+      throw new MockRequestError(message, { kind: 'business', status: response.status, payload })
+    }
+  }
+  return payload
 }
 
 // GET /pipe/data?caseId=...&dataType=...

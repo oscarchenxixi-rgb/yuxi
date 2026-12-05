@@ -1,4 +1,4 @@
-import { FIELD_DATA_TYPES, getPipeData } from '../services/flowApi.js'
+import { FIELD_DATA_TYPES, MockRequestError, getPipeData } from '../services/flowApi.js'
 
 const sources = {
   surfacePressure: ['surface-pressure.json', 'kPa'],
@@ -12,8 +12,12 @@ const requests = new Map()
 
 export const referenceCaseIds = ['0415', '0577', '0072']
 
+// 云端 Mock 目前只返回少量占位点。低于该点数时在界面上标注为占位样例，
+// 避免把「3 个点的一条直线」当成云端联调通过的证据。
+export const MOCK_PLACEHOLDER_POINT_LIMIT = 100
+
 // 静态优先：默认用 public/cfd 静态 JSON（案例数据本就在 page 上，1024/2048 点）。
-// 显式加 ?source=mock 时才切到云端 Mock 做联调，失败仍回退静态。
+// 显式加 ?source=mock 时才切到云端 Mock 做联调，失败仍回退静态，但回退原因会随数据一起返回。
 // volumePressure 与 ux/uy/uz 无对应 Mock dataType，始终走静态 JSON。
 export function loadReferenceField(caseId, field) {
   if (!referenceCaseIds.includes(caseId)) return null
@@ -23,15 +27,38 @@ export function loadReferenceField(caseId, field) {
   if (useMock && dataType) {
     return loadMockPointField(caseId, field, dataType).catch((error) => {
       console.warn(`[flowApi] Mock 获取 ${caseId}/${field} 失败，回退静态数据：`, error)
-      return loadPointField(caseId, `case-${caseId}`, 'reference', field)
+      return loadPointField(caseId, `case-${caseId}`, 'reference', field, {
+        origin: 'static',
+        fallbackError: describeError(error),
+      })
     })
   }
   return loadPointField(caseId, `case-${caseId}`, 'reference', field)
 }
 
+export function isMockSourceEnabled() {
+  return typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('source') === 'mock'
+}
+
+function describeError(error) {
+  if (error instanceof MockRequestError) return `${error.kind}: ${error.message}`
+  return error?.message || String(error)
+}
+
 async function loadMockPointField(caseId, field, dataType) {
   const raw = await getPipeData(caseId, dataType)
-  return normalizePointData(caseId, 'reference', field, raw, sources[field][1])
+  const data = normalizePointData(caseId, 'reference', field, raw, sources[field][1])
+  if (!data) return data
+  const pointCount = data.values.length
+  return {
+    ...data,
+    origin: 'mock',
+    originLabel: '云端 Mock',
+    isPlaceholder: pointCount < MOCK_PLACEHOLDER_POINT_LIMIT,
+    pointCount,
+    fallbackError: null,
+  }
 }
 
 export const syntheticCaseId = 'synthetic-pipe-000'
@@ -95,7 +122,7 @@ function normalizePointData(caseId, layer, field, data, unit) {
   return { positions, displayPositions, values, unit, min, max }
 }
 
-async function loadPointField(caseId, directory, layer, field) {
+async function loadPointField(caseId, directory, layer, field, meta = {}) {
   if (!Object.hasOwn(sources, field)) return null
   const [filename, unit] = sources[field]
   const base = import.meta.env?.BASE_URL ?? '/'
@@ -116,5 +143,14 @@ async function loadPointField(caseId, directory, layer, field) {
     requests.delete(url)
     return null
   }
-  return normalizePointData(caseId, layer, field, data, unit)
+  const normalized = normalizePointData(caseId, layer, field, data, unit)
+  if (!normalized) return null
+  return {
+    ...normalized,
+    origin: meta.origin ?? 'static',
+    originLabel: meta.originLabel ?? '本地静态 JSON',
+    fallbackError: meta.fallbackError ?? null,
+    isPlaceholder: false,
+    pointCount: normalized.values.length,
+  }
 }

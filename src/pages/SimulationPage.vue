@@ -196,7 +196,10 @@ async function submit() {
         <p>仿真任务已提交到云端 Mock（仅模拟流程，不运行真实 CFD）。</p>
         <p class="muted small">任务编号：{{ submissionResult.taskId }}<span v-if="submissionResult.msg"> · {{ submissionResult.msg }}</span></p>
       </template>
-      <p v-else>当前版本仅验证前端配置，未创建真实任务。任务服务接入后，才会创建任务并显示结果。</p>
+      <template v-else>
+        <p class="notice error" role="alert">云端提交失败，当前为本地演示流程，未创建真实任务。</p>
+        <p class="muted small">失败原因：{{ submissionResult?.error || '未知错误' }}</p>
+      </template>
       <div class="right action-gap">
         <button type="button" class="btn btn-secondary" @click="showPreviewSuccess = false">关闭</button>
         <RouterLink class="btn btn-primary" :to="{ path: '/visualization', query: { case: selectedCaseId, field: form.field, layer: form.layer, quality: form.quality, palette: form.palette } }">查看三维预览</RouterLink>
