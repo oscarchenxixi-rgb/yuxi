@@ -104,14 +104,30 @@ check('回退提示包含失败原因', /network|timeout|http|business|shape/.te
 await offlinePage.screenshot({ path: join(outDir, 'mock-fallback.png'), fullPage: false })
 await offlineContext.close()
 
-// --- 6. 仿真页提交失败时明确提示 ---
+// --- 6. 仿真页提交：成功与失败两条路径都要能分辨 ---
 await page.goto(pageUrl('/simulation', 'case=0415'), { waitUntil: 'networkidle' })
 await page.getByRole('button', { name: /验证并模拟提交/ }).click()
 await page.waitForSelector('.modal-card', { timeout: 20_000 }).catch(() => {})
 const modalText = await page.$eval('body', (el) => el.textContent.replace(/\s+/g, ' '))
 check('提交结果弹窗出现', modalText.includes('任务编号') || modalText.includes('云端提交失败'), modalText.slice(0, 120))
+check('提交成功时显示任务编号', modalText.includes('任务编号'), modalText.slice(0, 120))
+check('提交成功时不出现失败文案', !modalText.includes('云端提交失败'), modalText.slice(0, 120))
 
 await page.screenshot({ path: join(outDir, 'simulation-result.png'), fullPage: false })
+
+// 云端不可达时，提交应明确说"未创建真实任务"并给出原因，不能出现任务编号。
+const submitOfflineContext = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+await submitOfflineContext.route('**://m1.apifoxmock.com/**', (route) => route.abort('connectionfailed'))
+const submitOfflinePage = await submitOfflineContext.newPage()
+await submitOfflinePage.goto(pageUrl('/simulation', 'case=0415'), { waitUntil: 'networkidle' })
+await submitOfflinePage.getByRole('button', { name: /验证并模拟提交/ }).click()
+await submitOfflinePage.waitForSelector('.modal-card', { timeout: 20_000 }).catch(() => {})
+const offlineModalText = await submitOfflinePage.$eval('body', (el) => el.textContent.replace(/\s+/g, ' '))
+check('云端不可达时提示未创建真实任务', offlineModalText.includes('云端提交失败'), offlineModalText.slice(0, 120))
+check('云端不可达时不出现任务编号', !offlineModalText.includes('任务编号'), offlineModalText.slice(0, 120))
+await submitOfflinePage.screenshot({ path: join(outDir, 'simulation-submit-failed.png'), fullPage: false })
+await submitOfflineContext.close()
+
 await page.goto(pageUrl('/visualization', 'case=0415&field=surfacePressure&source=mock'), { waitUntil: 'networkidle' })
 await page.screenshot({ path: join(outDir, 'mock-placeholder.png'), fullPage: false })
 
